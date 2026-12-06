@@ -42,7 +42,7 @@ class pokerGames(object):
         self.PlayerName = "POKER_CLIENT_NAME"
         self.Chips = 0
         self.CurrentHand = []
-        self.CurrenthandType = 0
+        self.CurrentHandType = 0
         self.Ante = 0
         self.playersCurrentBet = 0
         # custom

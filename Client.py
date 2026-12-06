@@ -1,18 +1,10 @@
-import socket
 import random
+from bisect import bisect_left
+
 import ClientBase
 from ClientBase import *
-#import scipy
-from scipy.stats import norm
-import statistics
-import random
-import matplotlib.pyplot as plt
-#import numpy as np
-
-#import PokerGame
-#from PokerGame import infoAgent
-# identify if there is one or more pairs in the hand
-from typing import Dict, List, Any, Union
+# hand evaluation shared with HandStrength.py, which generated the strength CDF tables below
+from HandStrength import Ranks, Suits, COMBOS, card_strength, hand_sort, analyseHand, hand_strength
 
 
 
@@ -25,13 +17,6 @@ BUFFER_SIZE = 1024
 POKER_CLIENT_NAME = 'MEMORY'
 CURRENT_HAND = []
 # CURRENT_HAND_TYPE = 0
-Ranks = ['2', '3', '4', '5', '6', '7', '8', '9', 'T', 'J', 'Q', 'K', 'A']
-
-Suits = ['s', 'h', 'd', 'c']
-        # SPADE  HEART DIAMOND CLUB
-
-COMBOS = ['High Card', 'Pair', '2 Pairs',  '3 of a kind',
-          'Straight', 'Flush', 'Full House', '4 of a kind', 'Straight Flush' ]
 
 # init a priori probabilities by hand type
 #hand_probabilities = [0.5012, 0.4226 , 0.0475 , 0.021 , 0.0039 , 0.002 , 0.0014 , 0.00024 , 0.00015]
@@ -49,8 +34,10 @@ n_hands = 0
 n_hands_type = 9*[0]
 # TOTAL NB OF CHIPS IN THE POT
 POT = 0
-# Amount of chips required to call
-MIN_TO_CALL = 0
+# chips put into the pot during the previous betting rounds of the current hand
+POT_PREVIOUS_ROUNDS = 0
+# chips each player has put into the pot during the current betting round
+ROUND_BETS = {}
 ANTE = 10
 
 # sorted strengths
@@ -63,176 +50,8 @@ hand_strength_cdf = [0.0014204545454545455, 0.002130681818181818, 0.002840909090
 # opponents action statistics
 n_opp_actions = 0
 opp_act_stats = {"CALL":0, "FOLD":0, "RAISE":0}
-# return the strength of a card
-def card_strength(c):
-
-    return Ranks.index(c[0])  # rank matters but suits don't matter
-
-
-# SORT HAND BY RANK
-def hand_sort(Hand):
-
-    h = sorted(Hand, key=card_strength)  # sort by increasing card strength
-
-    #r = h[::-1]   # in decreasing order
-    return h
-
-
-def identifyHand(Hand):
-    #print('identify Hand')
-    if len(Hand) == 5:
-
-        flush = False
-        fourple = False
-        straight = False
-        triple = False
-        pairs = 0
-
-        pairs_set = set()
-
-        triple_set = set()
-
-        full_set = set()
-        full_set.update(Hand)
-
-        #sort in increasing strength
-        Hand = hand_sort(Hand)
-
-
-        x1 = Hand[0]
-        x2 = Hand[1]
-        x3 = Hand[2]
-        x4 = Hand[3]
-        x5 = Hand[4]
-
-        # straight
-        if Ranks.index(x1[0]) == Ranks.index(x2[0])- 1 and Ranks.index(x2[0]) == Ranks.index(x3[0]) - 1 and Ranks.index(x3[0]) == Ranks.index(x4[0]) - 1 and Ranks.index(x4[0]) == Ranks.index(x5[0]) - 1:
-            straight = True
-
-
-        # straight with ACE at bottom
-        if x1[0] == '2' and x2[0] == '3' and x3[0] == '4' and x4[0] == '5' and x5[0] == 'A':
-            straight = True
-
-
-        # flush
-        if Suits.index(x1[1]) == Suits.index(x2[1]) and Suits.index(x2[1]) == Suits.index(x3[1]) and Suits.index(x3[1]) == Suits.index(x4[1]) and Suits.index(x4[1]) == Suits.index(x5[1]):
-            flush = True
-
-
-        for c1 in Hand :
-            for c2 in Hand :
-                if c1!=c2 :
-                    for c3 in Hand :
-                        if c3!=c1 and  c3!=c2 :
-                            for c4 in Hand:
-                                if c4!=c1 and c4!=c2 and c4!=c3:
-                                    for c5 in Hand :
-                                        if c5!=c1 and c5!=c2 and c5!=c3 and c5!=c4:
-
-                                            # check for 4 of a kind
-                                            if Ranks.index(c1[0])==Ranks.index(c2[0]) and Ranks.index(c2[0])==Ranks.index(c3[0]) and Ranks.index(c3[0])==Ranks.index(c4[0]):
-                                                fourple = True
-
-                                            # check for 3 of a kind
-                                            elif Ranks.index(c1[0])==Ranks.index(c2[0]) and Ranks.index(c2[0])==Ranks.index(c3[0]):
-                                                if c1 not in triple_set:
-
-                                                    triple_set.add(c1)
-                                                    triple_set.add(c2)
-                                                    triple_set.add(c3)
-                                                    triple = True
-
-
-                                            # check pairs
-                                            elif Ranks.index(c1[0])==Ranks.index(c2[0]) :
-                                                if c1 not in  pairs_set and c1 not in triple_set and not fourple:
-                                                    p = c1, c2
-                                                    pairs_set.add(c1)
-                                                    pairs_set.add(c2)
-                                                    pairs+=1
-
-
-        for c in triple_set :
-            if c in pairs_set:
-                pairs_set.remove(c)
-
-        if straight and flush:
-            yield dict(name='Straight Flush', rank=c1[0], set= full_set)
-        elif straight:
-            yield dict(name='Straight', rank=c1[0], set = full_set)
-        elif flush:
-            yield dict(name='Flush', rank=c1[0], set = full_set)
-        elif fourple:
-            yield dict(name='4 of a kind', rank=c1[0], set = pairs_set)
-        elif len(triple_set) and len(pairs_set) > 0:
-            yield dict(name='Full House', rank=c1[0] , set = full_set)
-        elif len(triple_set):
-            yield dict(name='3 of a kind', rank=c1[0] , set = triple_set)
-        elif len(pairs_set) > 0 and pairs >1:
-            yield dict(name='2 Pairs', rank=c1[0], set = pairs_set)
-        elif len(pairs_set) > 0:
-            yield dict(name='Pair', rank=c1[0], set = pairs_set)
-
-
-
-# Print out the result
-def analyseHand(Hand):
-
-    HandCategory=list()
-    functionToUse = identifyHand
-    for category in functionToUse(Hand):
-        HandCategory.append(category)
-
-    return HandCategory
-
-# compute the value of a hand
-# so that we can predict the winning hand just by comparing their values
-def strength(hand):
-
-    hand = hand_sort(hand)
-    # Check for any pair or triple
-    anal = analyseHand(hand)
-    value = 0
-    max_card_value = card_strength('Ac') + 1
-    pair_value = pow(max_card_value, len(hand))        #  max_card_value ^ len(hand)
-    double_pair_value = pair_value + pow(max_card_value, len(hand))
-
-    triplet_value = double_pair_value + pow(max_card_value, len(hand))
-
-    straight_value = triplet_value + pow(max_card_value, len(hand))
-
-    flush_value = straight_value + pow(max_card_value, len(hand))
-
-    full_house_value = flush_value + pow(max_card_value, len(hand))
-
-    quadruple_value = full_house_value + pow(max_card_value, len(hand))
-
-    straight_flush_value = quadruple_value + pow(max_card_value, len(hand))
-
-
-    for i in reversed(range(len(hand))):
-        c = hand[i]
-        value += card_strength(c) * pow(max_card_value, i)  # strongest cards matter more than second
-    if len(anal) > 0:
-        for combo in anal:
-            if combo["name"] == COMBOS[1]:
-                value += pair_value
-            elif combo["name"] == COMBOS[2]:
-                value += double_pair_value
-            elif combo["name"] == COMBOS[3]:
-                value += triplet_value
-            elif combo["name"] == COMBOS[4]:
-                value += straight_value
-            elif combo["name"] == COMBOS[5]:
-                value += flush_value
-            elif combo["name"] == COMBOS[6]:
-                value += full_house_value
-            elif combo["name"] == COMBOS[7]:
-                value += quadruple_value
-            elif combo["name"] == COMBOS[8]:
-                value += straight_flush_value
-    return value
+# value of a hand: comparable between hands, same scale as hand_strength_samples
+strength = hand_strength
 # update_learn the hand strength cumulative distribution
 # def update_handstrength_cdf(hand):
 #     new_sample = strength(hand)
@@ -254,7 +73,8 @@ def strength(hand):
 def handtype(Hand):
     analyse = analyseHand(Hand)
     if len(analyse) == 0:
-        print(COMBOS[0])
+        if Hand == CURRENT_HAND:
+            infoAgent.bestCards = set()
         return 0
     else:
         for hand_type in analyse:
@@ -267,7 +87,6 @@ def handtype(Hand):
 
 # ESTIMATE THE PROBABILITY OF WINNING ONLY DEPENDING ON THE HAND TYPE
 def p_winning() :
-    global infoAgent
     p_w = 0
 
     n = handtype(CURRENT_HAND)
@@ -277,15 +96,13 @@ def p_winning() :
 
 # ESTIMATE THE PROBABILITY OF WINNING ONLY DEPENDING ON THE HAND Strength
 def p_winning2() :
-    p_win = 0
     sx = strength(CURRENT_HAND)
-    i = 0
-    while i < len(hand_strength_samples):
-        if sx <= hand_strength_samples[i]:
-            p_win = hand_strength_cdf[i]
-            return p_win
-        i +=1
-    return p_win
+    # first sample at least as strong as our hand
+    i = bisect_left(hand_strength_samples, sx)
+    if i == len(hand_strength_samples):
+        # stronger than every sampled hand
+        return 1.0
+    return hand_strength_cdf[i]
 # class pokerGames(object):
 #     def __init__(self):
 #         self.PlayerName = POKER_CLIENT_NAME
@@ -322,11 +139,12 @@ def queryOpenAction(_minimumPotAfterOpen, _playersCurrentBet, _playersRemainingC
     print("Player requested to choose an opening action.")
 
 
+    prob_win = p_winning2()
     # if most likely to win and enough money to open with 10
-    if  p_winning2()>.5 and _playersCurrentBet + _playersRemainingChips  > _minimumPotAfterOpen + 10:
+    if  prob_win>.5 and _playersCurrentBet + _playersRemainingChips  > _minimumPotAfterOpen + 10:
         return ClientBase.BettingAnswer.ACTION_OPEN, (random.randint(0, 10) + _minimumPotAfterOpen)
 
-    elif p_winning2()>.5 and _playersCurrentBet + _playersRemainingChips > _minimumPotAfterOpen:
+    elif prob_win>.5 and _playersCurrentBet + _playersRemainingChips > _minimumPotAfterOpen:
         return ClientBase.BettingAnswer.ACTION_OPEN,  _minimumPotAfterOpen
 
     else:
@@ -334,8 +152,14 @@ def queryOpenAction(_minimumPotAfterOpen, _playersCurrentBet, _playersRemainingC
 
 # utility of an action = difference between the beginning and the end of the hand,  in chips
 
+# expected utility weighted by the observed frequencies of the opponents' actions
+def opponent_weighted_utility(u_opp_call, u_opp_fold, u_opp_raise):
+    if n_opp_actions > 5:
+        print(opp_act_stats)
+        return (opp_act_stats["CALL"] * u_opp_call + opp_act_stats["FOLD"] * u_opp_fold + opp_act_stats["RAISE"] * u_opp_raise) / n_opp_actions
+    return u_opp_call
+
 def expected_utility(action, _maximumBet, _minimumAmountToRaiseTo, _playersCurrentBet, _playersRemainingChips, p_win):
-    global POT
     x_raise = 5
     # FOLD
     if action == ClientBase.BettingAnswer.ACTION_FOLD:
@@ -347,29 +171,22 @@ def expected_utility(action, _maximumBet, _minimumAmountToRaiseTo, _playersCurre
     elif action == ClientBase.BettingAnswer.ACTION_RAISE:
 
         u_opp_call = p_win * (POT + _minimumAmountToRaiseTo - _playersCurrentBet) - (1-p_win) * (_playersCurrentBet +_minimumAmountToRaiseTo)
-        u_opp_fold = p_win * (POT - _playersCurrentBet) - (1-p_win) * (_playersCurrentBet +_minimumAmountToRaiseTo)
+        # if the opponents fold, the pot is won whatever our hand
+        u_opp_fold = POT - _playersCurrentBet
         u_opp_raise= p_win * (POT + _minimumAmountToRaiseTo + x_raise - _playersCurrentBet) - (1-p_win) * (_playersCurrentBet +_minimumAmountToRaiseTo)
 
-        if n_opp_actions>5:
-            print(opp_act_stats)
-            u = (opp_act_stats["CALL"] * u_opp_call + opp_act_stats["FOLD"] * u_opp_call + opp_act_stats[
-                "RAISE"] * u_opp_call) / n_opp_actions
-        else:
-            u = u_opp_call
+        u = opponent_weighted_utility(u_opp_call, u_opp_fold, u_opp_raise)
         print("RAISE ", u)
         return u
     # CALL
     elif action == ClientBase.BettingAnswer.ACTION_CALL:
 
         u_opp_call = p_win * (POT + _maximumBet - _playersCurrentBet) - (1-p_win) * (_playersCurrentBet + _maximumBet)
-        u_opp_fold = p_win * (POT - _playersCurrentBet) - (1-p_win) * (_playersCurrentBet + _maximumBet)
+        u_opp_fold = POT - _playersCurrentBet
         u_opp_raise = p_win * (POT + _maximumBet +_minimumAmountToRaiseTo - _playersCurrentBet) - (1-p_win) * (_playersCurrentBet + _maximumBet)
-        if n_opp_actions > 5:
-            print(opp_act_stats)
-            u = (opp_act_stats["CALL"] * u_opp_call + opp_act_stats["FOLD"] * u_opp_call + opp_act_stats["RAISE"] * u_opp_call)/n_opp_actions
-        else:
-            u = u_opp_call
-            print("CALL ", u)
+
+        u = opponent_weighted_utility(u_opp_call, u_opp_fold, u_opp_raise)
+        print("CALL ", u)
         return u
 
 
@@ -377,8 +194,9 @@ def expected_utility(action, _maximumBet, _minimumAmountToRaiseTo, _playersCurre
     elif action == ClientBase.BettingAnswer.ACTION_ALLIN:
 
 
-        print("ALLIN ", p_win * (POT+ _maximumBet - _playersCurrentBet) - (1-p_win) * (_playersCurrentBet + _playersRemainingChips)  )
-        return p_win * (POT+ _maximumBet - _playersCurrentBet) - (1-p_win) * (_playersCurrentBet + _playersRemainingChips)
+        u = p_win * (POT+ _maximumBet - _playersCurrentBet) - (1-p_win) * (_playersCurrentBet + _playersRemainingChips)
+        print("ALLIN ", u)
+        return u
 
 
 
@@ -407,7 +225,6 @@ def expected_utility(action, _maximumBet, _minimumAmountToRaiseTo, _playersCurre
 def queryCallRaiseAction(_maximumBet, _minimumAmountToRaiseTo, _playersCurrentBet, _playersRemainingChips):
     print("Player requested to choose a call/raise action.")
 
-    MIN_TO_CALL = _maximumBet
     # REFLEX STRATEGY 1
     prob_win = p_winning2()
     prob_lose = 1 - prob_win
@@ -475,14 +292,10 @@ def throw_strategy1(_hand) :
     else:
         # THROW 2 WEAKEST CARDS EXCEPT
         throw_hand = hand_sort(_hand)
-        throw_string = str()
         # REMOVE the pair from the throwable card list
         if infoAgent.CurrentHandType==1:
-            for c1 in throw_hand:
-                for c2 in throw_hand:
-                    if c1[0] == c2[0] and c1[1] != c2[1]:  # if PAIR  but not the same card
-                        throw_hand.remove(c1)
-                        throw_hand.remove(c2)
+            ranks = [c[0] for c in throw_hand]
+            throw_hand = [c for c in throw_hand if ranks.count(c[0]) == 1]
 
         throw_string = ' '.join(throw_hand[:2])
         return throw_string  # + ' '
@@ -498,14 +311,7 @@ def throw_strategy2(_hand):
 
     else:
         # THROW THE N WEAKEST CARDS EXCEPT THE BEST ONES
-        throw_hand = hand_sort(_hand)
-        throw_string = str()
-
-        for c in infoAgent.bestCards:
-            if c in throw_hand:
-                throw_hand.remove(c)
-            else:
-                error = 1
+        throw_hand = [c for c in hand_sort(_hand) if c not in infoAgent.bestCards]
 
         # join n weakest remaining cards with separator ' '
         throw_string = ' '.join(throw_hand[:n])
@@ -523,11 +329,35 @@ def throw_strategy2(_hand):
 def queryCardsToThrow(_hand):
     print("Requested information about what cards to throw")
 
-    #infoAgent.CurrentHand = _hand
+    global CURRENT_HAND
     CURRENT_HAND = _hand
+    end_betting_round()
     infoAgent.CurrentHandType = handtype(CURRENT_HAND)
 
     return throw_strategy1(_hand)
+
+
+# POT TRACKING
+
+def update_pot():
+    global POT
+    POT = POT_PREVIOUS_ROUNDS + sum(ROUND_BETS.values())
+
+# _amount is the total number of chips the player has put into the pot during this betting round
+def set_player_bet(_playerName, _amount):
+    ROUND_BETS[_playerName] = _amount
+    update_pot()
+
+def end_betting_round():
+    global POT_PREVIOUS_ROUNDS
+    POT_PREVIOUS_ROUNDS = POT
+    ROUND_BETS.clear()
+
+def reset_pot():
+    global POT_PREVIOUS_ROUNDS
+    POT_PREVIOUS_ROUNDS = 0
+    ROUND_BETS.clear()
+    update_pot()
 
 
 # InfoFunction:
@@ -541,9 +371,7 @@ def infoNewRound(_round):
     #infoAgent.CurrentHandType = handtype(infoAgent.CurrentHand)
     print('Starting Round: ' + _round ) #, infoAgent.CurrentHand, COMBOS[infoAgent.CurrentHandType])
 
-    global POT
-    POT = ANTE
-    MIN_TO_CALL = 0
+    reset_pot()
 
 '''
 * Called when the poker server informs that the game is completed.
@@ -565,7 +393,8 @@ def infoPlayerChips(_playerName, _chips):
 '''
 def infoAnteChanged(_ante):
     print('The ante is: ' + _ante)
-    ANTE = _ante
+    global ANTE
+    ANTE = int(_ante)
 
 '''
 * Called when a player had to do a forced bet (putting the ante in the pot).
@@ -574,8 +403,7 @@ def infoAnteChanged(_ante):
 '''
 def infoForcedBet(_playerName, _forcedBet):
     print("Player "+ _playerName +" made a forced bet of "+ _forcedBet + " chips.")
-    global POT
-    POT += int(_forcedBet)
+    set_player_bet(_playerName, ROUND_BETS.get(_playerName, 0) + int(_forcedBet))
 
 
 '''
@@ -585,11 +413,7 @@ def infoForcedBet(_playerName, _forcedBet):
 '''
 def infoPlayerOpen(_playerName, _openBet):
     print("Player "+ _playerName + " opened, has put "+ _openBet +" chips into the pot.")
-    global POT
-    global MIN_TO_CALL
-    global ANTE
-    POT += int(_openBet) - ANTE
-    MIN_TO_CALL += int(_openBet )- ANTE
+    set_player_bet(_playerName, int(_openBet))
 
 
 '''
@@ -606,12 +430,8 @@ def infoPlayerCheck(_playerName):
 '''
 def infoPlayerRise(_playerName, _amountRaisedTo):
     print("Player "+_playerName +" raised to "+ _amountRaisedTo+ " chips.")
-    global POT
-    global MIN_TO_CALL
-    global ANTE
     global n_opp_actions
-    POT += int(_amountRaisedTo) - ANTE
-    MIN_TO_CALL += int(_amountRaisedTo )- ANTE
+    set_player_bet(_playerName, int(_amountRaisedTo))
 
     # update opponent actions stats
     if _playerName != POKER_CLIENT_NAME:
@@ -624,13 +444,9 @@ def infoPlayerRise(_playerName, _amountRaisedTo):
 '''
 def infoPlayerCall(_playerName):
     print("Player "+_playerName +" called.")
-    global POT
-    global MIN_TO_CALL
-    global ANTE
     global n_opp_actions
-    print("ADD MIN TO CALL", MIN_TO_CALL)
-    print("POT : ", POT)
-    POT += MIN_TO_CALL
+    # a call matches the highest bet of the current betting round
+    set_player_bet(_playerName, max(ROUND_BETS.values(), default=0))
     print("POT : ", POT)
 
     # update opponent actions stats
@@ -657,6 +473,7 @@ def infoPlayerFold(_playerName):
 '''
 def infoPlayerAllIn(_playerName, _allInChipCount):
     print("Player "+_playerName +" goes all-in with a pot of "+_allInChipCount+" chips.")
+    set_player_bet(_playerName, int(_allInChipCount))
 
 '''
 * Called when a player has exchanged (thrown away and drawn new) cards.
@@ -665,6 +482,8 @@ def infoPlayerAllIn(_playerName, _allInChipCount):
 '''
 def infoPlayerDraw(_playerName, _cardCount):
     print("Player "+ _playerName + " exchanged "+ _cardCount +" cards.")
+    # the first betting round is over once the draw has started
+    end_betting_round()
 
 '''
 * Called during the showdown when a player shows his hand.
@@ -691,10 +510,7 @@ def infoPlayerHand(_playerName, _hand):
 '''
 def infoRoundUndisputedWin(_playerName, _winAmount):
     print("Player "+ _playerName +" won "+ _winAmount +" chips undisputed.")
-    global POT
-    global MIN_TO_CALL
-    POT = 0
-    MIN_TO_CALL = 0
+    reset_pot()
 
 '''
 * Called during the showdown when a players win is reported. If a player does not win anything,
@@ -704,8 +520,4 @@ def infoRoundUndisputedWin(_playerName, _winAmount):
 '''
 def infoRoundResult(_playerName, _winAmount):
     print("Player "+ _playerName +" won " + _winAmount + " chips.")
-    global POT
-    global MIN_TO_CALL
-    POT = 0
-    MIN_TO_CALL = 0
-
+    reset_pot()
